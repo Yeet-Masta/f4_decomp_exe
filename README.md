@@ -1,6 +1,6 @@
 # Fallout 4 decompilation: custom exe
 
-Tools that build a Fallout 4 executable on your own machine, from the source in [f4_decomp](https://github.com/momusdigital/f4_decomp) and your own copy
+Tools that build a Fallout 4 executable on your own machine, from the source in [f4_decomp](https://github.com/Yeet-Masta/f4_decomp) and your own copy
 of the game:
 
 - `tools/full_exe.py` builds one that runs the whole decompiled source.
@@ -31,22 +31,23 @@ cause. Every function that runs from source was compared with the game, its refe
 
 - Python 3.10 or newer.
 - Microsoft's Visual C++ 2012 Update 5, and for the few files that use them the 2010, 2008 and 2005 compilers. f4_decomp's
-  [What you need](https://github.com/momusdigital/f4_decomp#what-you-need) says how to unpack each from Microsoft's own packages, and which variables to set.
+  [What you need](https://github.com/Yeet-Masta/f4_decomp#what-you-need) says how to unpack each from Microsoft's own packages, and which variables to set.
 - `Fallout4.exe` 1.10.163 from your own copy, with plain code. It is checked first and never changed.
 
-The tools have been run on Linux with the compilers under Wine. They are written to run on Windows too, but that
-has not been tried yet. The executables were tested on Linux under Proton.
+The tools have been run on Linux with the compilers under Wine. On Windows, `full_exe.py` has built an executable from the
+Visual C++ 2012 files alone; that executable has not been started, and `custom_exe.py` has not been tried there. The executables tested in the game were
+built on Linux and ran under Proton.
 
 ## Get it
 
-    git clone --recurse-submodules https://github.com/momusdigital/f4_decomp_exe.git
+    git clone --recurse-submodules https://github.com/Yeet-Masta/f4_decomp_exe.git
     cd f4_decomp_exe
 
 ## Build the full executable
 
     python3 tools/full_exe.py --image /path/to/your/Fallout4.exe
 
-The first run compiles about 27,000 files, which takes about 16 minutes with 16 jobs on a 24-core Linux machine and much longer on a small one; the object files are kept, so
+The first run compiles about 15,000 files, which took about 15 minutes with 18 jobs on a 22-thread Windows PC and takes much longer on a small one; the object files are kept, so
 later runs take about a minute. It needs about 5 GB of free disk space and 16 GB of memory. It writes `.local/Fallout4_full.exe` and says how many
 functions run from source and which keep the game's code, and why.
 Of 269,826 functions in the source, 268,583 run from source. The other 1,243 match too, but keep the game's copy for a practical reason: 1,186 describe their
