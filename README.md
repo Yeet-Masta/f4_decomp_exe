@@ -5,6 +5,8 @@ of the game:
 
 - `tools/full_exe.py` builds one that runs the whole decompiled source.
 - `tools/custom_exe.py` builds one with your own changes to the game's code.
+- `tools/clang_exe.py` builds one from the source compiled with Clang, on Windows or Linux, without Microsoft's compilers and without Wine. New, and not
+  started in the game yet.
 
 - **Kept apart on purpose.** f4_decomp holds source code only and proves that it matches the original. Building an executable lives here.
 - **Nothing of the game is here.** No executables, no game files, no game data. Everything the build needs from the game is read from your own copy,
@@ -61,6 +63,41 @@ Edit the source in `decomp/`: a function's body in `src/`, or a header in `inclu
 
 It lists the functions that changed and writes `.local/Fallout4_custom.exe`. When something is wrong it says what and writes nothing. To go back to the
 original code, undo your edits in `decomp/` (`git -C decomp checkout .`).
+
+## Build with Clang
+
+    python3 tools/clang_exe.py --image /path/to/your/Fallout4.exe
+
+On Windows write `py` instead of `python3`. It writes `.local/Fallout4_clang.exe`. It needs:
+
+- Clang 18 or newer: `apt install clang` on Ubuntu, or the LLVM installer on Windows (`--clang` names it when it is not found). Tested with Clang 21.
+- The headers of Visual C++ 2012 and the Windows 8 SDK, unpacked with `decomp/tools/get_vs2012.py`, and `F4_MSVC_ROOT` set to that folder. None of Microsoft's
+  programs run.
+- The branch `clang` of this repository, whose `decomp/` is f4_decomp's branch `clang`:
+  `git clone -b clang --recurse-submodules https://github.com/Yeet-Masta/f4_decomp_exe.git`.
+- A processor with SSE4.1 and POPCNT.
+- Your own `Fallout4.exe` 1.10.163 with plain code, as above.
+
+**The result is a Windows program on both systems.** On Linux it runs under Proton, like the game itself. It is not a native Linux game: the source calls
+Direct3D 11, XAudio2 and the Windows API, and the game's data comes from your own executable.
+
+**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile and 267,376 link; that was measured without a copy of the game, so a few more
+can drop out for lack of room for the jump. **No executable made this way has been started in the game yet.** Compiling everything took 6 minutes on a 32-thread
+PC, linking under a minute. The Windows builds of Python and Clang were tried under Wine: the test program below passes, and a sample of 60 files came
+out with the same code as on Linux. It has not been run on a real Windows PC.
+
+**Your own changes** go in the same way: edit `decomp/`, run the command again. Only files that changed are compiled again; a changed header means all of them.
+
+**It is not checked against the game.** Clang writes different code from the original compiler, so a byte comparison is impossible. A mistake in the
+source that both compilers read differently shows only when the game runs. To find a function that breaks something, switch over fewer of them:
+
+    python3 tools/clang_exe.py --image ... --half 0          one half of the functions; then 00 or 01, and so on
+    python3 tools/clang_exe.py --image ... --only src/game/ai     only files or addresses with this text; --skip leaves some out
+
+A function keeps the game's own code when Clang does not take its source, when something it uses has no known address, or when there is no room for the
+jump. `.local/clang/clang.json` lists each with the reason. `--check` instead of `--image` links everything without a copy of the game and counts them.
+
+`tools/test_clang_exe.py` tests the tool without the game, on a small program that stands in for it (needs `lld-link`, and Wine on Linux).
 
 ## Start it
 
