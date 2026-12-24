@@ -283,7 +283,7 @@ def check(j):
             f = '<q' if t == 1 else '<i'; x, z = struct.unpack_from(f, g, o)[0], struct.unpack_from(f, m, o)[0]
             if t in RELATIVE: x += a + o + t; z += n + o + t
             elif t == 3: x += S.base; z += S.base
-            if a <= x < a + size: ok = z - n == x - a
+            if a <= x < a + size: ok = z - n == x - a or x == a and z == a and t in RELATIVE and not is_call(g, o)   # its own address as a value: the game's, like any other function's
             elif t in RELATIVE and x in new and not is_call(g, o): ok = z == x
             else: ok = z == new.get(x, x)
             c = Y[y][0]; c = len(c[c.index('@') + 1:]) // 2 - struct.unpack_from('<i', b, raw + v + o)[0] if c.startswith(CONSTANT) else 0   # a constant is named after its value; some code reads only its end

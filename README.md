@@ -34,8 +34,8 @@ cause. Every function that runs from source was compared with the game, its refe
   [What you need](https://github.com/Yeet-Masta/f4_decomp#what-you-need) says how to unpack each from Microsoft's own packages, and which variables to set.
 - `Fallout4.exe` 1.10.163 from your own copy, with plain code. It is checked first and never changed.
 
-The tools have been run on Linux with the compilers under Wine. On Windows, `full_exe.py` has built an executable from the
-Visual C++ 2012 files alone; that executable has not been started, and `custom_exe.py` has not been tried there. The executables tested in the game were
+The tools have been run on Linux with the compilers under Wine. On Windows, `full_exe.py` has built the full
+executable; that one has not been started yet, and `custom_exe.py` has not been tried there. The executables tested in the game were
 built on Linux and ran under Proton.
 
 ## Get it
@@ -50,8 +50,8 @@ built on Linux and ran under Proton.
 The first run compiles about 15,000 files, which took about 15 minutes with 18 jobs on a 22-thread Windows PC and takes much longer on a small one; the object files are kept, so
 later runs take about a minute. It needs about 5 GB of free disk space and 16 GB of memory. It writes `.local/Fallout4_full.exe` and says how many
 functions run from source and which keep the game's code, and why.
-Of 269,826 functions in the source, 268,583 run from source. The other 1,243 match too, but keep the game's copy for a practical reason: 1,186 describe their
-exception clean-up differently from the game, 54 are too short for a jump, and 3 use their own address as a value. This tool builds the source as committed; for your own changes use the next one.
+Of 269,826 functions in the source, 269,660 run from source. The other 166 match too, but keep the game's copy for a practical reason: 112 describe their
+exception clean-up differently from the game, and 54 are too short for a jump. This tool builds the source as committed; for your own changes use the next one.
 
 ## Build one with your changes
 
