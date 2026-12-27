@@ -50,6 +50,16 @@ def run(*c, **k):
     return r.stdout
 
 
+def declared():
+    """The check of calls against the functions they lead to, on names made up for it."""
+    sys.path.insert(0, str(HERE)); import declarations
+    f = {'0x10': '?a@@YAXPEAXH@Z', '0x20': '?b@@YAXXZ', '0x30': '?c@@YAHMH@Z', '0x40': '?d@@YA_NPEAX@Z', '0x50': '?e@@YAHPEAX@Z'}   # void a(void*, int), void b(), int c(float, int), bool d(void*), int e(void*)
+    calls = {'?a@x@@YAXPEAX@Z': '0x10', '?b@x@@YAPEAXXZ': '0x20', '?c@x@@YAHHH@Z': '0x30', '?d@x@@YAPEAXPEAX@Z': '0x40', '?e@x@@YAHPEAX@Z': '0x50'}   # void a(void*), void* b(), int c(int, int), void* d(void*), int e(void*)
+    r = declarations.misfits([dict(source='none', functions=[dict(address=k, symbol=v) for k, v in f.items()], symbols=calls)], HERE)
+    want = {(None, '?a@x@@YAXPEAX@Z'): 'fewer arguments', (None, '?c@x@@YAHHH@Z'): 'a number of another kind'}, {0x20: 'a result it does not return', 0x40: 'a larger result'}
+    print('declarations: not tested, llvm-undname is missing' if r is None else 'ok: declarations that do not fit are found' if r == want else 'WRONG: declarations: %s' % (r,)); return r in (None, want)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('--source', default=str(HERE.parent / 'decomp')); ap.add_argument('--lld', default=shutil.which('lld-link') or 'lld-link'); ap.add_argument('--keep', help='work in this folder and leave it'); a = ap.parse_args()
     src = Path(a.source).resolve(); sys.path[:0] = [str(src / 'clang'), str(src / 'tools')]; import build as clang, build_and_match as B
@@ -70,11 +80,12 @@ def main():
         (root / 'build/units/a.json').write_text(json.dumps(dict(units=[dict(source='src/a.cpp', flags=['/O2', '/EHsc', '/GS-', '/GR-'], include=[], functions=[dict(address=hex(at[of(k)]), symbol=of(k), size=names[of(k)]) for k in order], symbols=known)])))
         x = B.Image(t / 'game.exe'); p = at[of('calls')]; (root / 'build/image_check.json').write_text(json.dumps(dict(need=1, probes=[dict(address=hex(p), size=16, sha256=hashlib.sha256(x.read(p, 16)).hexdigest())])))
         print(run(sys.executable, HERE / 'clang_exe.py', '--image', t / 'game.exe', '--source', root, '--out', t / 'new.exe', '--work', t / 'work').strip())
-        wine = [] if os.name == 'nt' else ['wine']; env = {**os.environ, 'WINEDEBUG': '-all'}; old, new = (run(*wine, t / x, env=env) for x in ('game.exe', 'new.exe'))
+        print(run(sys.executable, HERE / 'clang_exe.py', '--link', '--lld', a.lld, '--image', t / 'game.exe', '--source', root, '--objects', t / 'work/obj', '--out', t / 'linked.exe', '--work', t / 'work2').strip())
+        wine = [] if os.name == 'nt' else ['wine']; env = {**os.environ, 'WINEDEBUG': '-all'}; old, new, linked = (run(*wine, t / x, env=env) for x in ('game.exe', 'new.exe', 'linked.exe'))
         # what the new program has to print: the same main() with the source's functions, except the one that does not compile, built the ordinary way
         (t / 'want.cpp').write_text(HEAD + ''.join('#undef N\n#define N %d\n%s\n' % (0 if k == 'fails' else 1000, BODY[k]) for k in order)); run(*cl, '/O2', '/Fo%s' % (t / 'want.obj'), '--', t / 'want.cpp')
         run(a.lld, '/nologo', '/out:%s' % (t / 'want.exe'), '/subsystem:console,5.02', '/libpath:%s' % vc, '/nodefaultlib:uuid.lib', '/nodefaultlib:kernel32.lib', t / 'want.obj', t / 'main.obj', 'libcmt.lib', 'oldnames.lib', um); want = run(*wine, t / 'want.exe', env=env)
-    ok = new == want and new != old; print('ok: with the source put in, the program prints the %d lines the source should give' % len(new.splitlines()) if ok else 'WRONG\nbefore:\n%s\nafter:\n%s\nexpected:\n%s' % (old, new, want)); return not ok
+    ok = new == want and new != old; print('ok: with the source put in, the program prints the %d lines the source should give' % len(new.splitlines()) if ok else 'WRONG\nbefore:\n%s\nafter:\n%s\nexpected:\n%s' % (old, new, want)); print('ok: linked with lld-link it prints the same' if linked == want else 'WRONG: linked with lld-link it prints:\n' + linked); return 0 if declared() and ok and linked == want else 1
 
 
 if __name__ == '__main__':

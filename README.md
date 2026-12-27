@@ -36,9 +36,9 @@ cause. Every function that runs from source was compared with the game, its refe
   [What you need](https://github.com/Yeet-Masta/f4_decomp#what-you-need) says how to unpack each from Microsoft's own packages, and which variables to set.
 - `Fallout4.exe` 1.10.163 from your own copy, with plain code. It is checked first and never changed.
 
-The tools have been run on Linux with the compilers under Wine. On Windows, `full_exe.py` has built the full
-executable; that one has not been started yet, and `custom_exe.py` has not been tried there. The executables tested in the game were
-built on Linux and ran under Proton.
+The tools have been run on Linux with the compilers under Wine, and the executables were tested there under Proton. On Windows, `full_exe.py` has built the full
+executable; one [report](https://github.com/momusdigital/f4_decomp_exe/issues/1) from Windows 11 with the GOG copy says it works and reaches the main menu.
+`custom_exe.py` has not been tried there.
 
 ## Get it
 
@@ -53,7 +53,8 @@ The first run compiles about 15,000 files, which took about 15 minutes with 18 j
 later runs take about a minute. It needs about 5 GB of free disk space and 16 GB of memory. It writes `.local/Fallout4_full.exe` and says how many
 functions run from source and which keep the game's code, and why.
 Of 269,826 functions in the source, 269,660 run from source. The other 166 match too, but keep the game's copy for a practical reason: 112 describe their
-exception clean-up differently from the game, and 54 are too short for a jump. This tool builds the source as committed; for your own changes use the next one.
+exception clean-up differently from the game, and 54 are too short for a jump. With the GOG copy of the game one more keeps its
+own code: `0x1425b1870` returns another constant there. This tool builds the source as committed; for your own changes use the next one.
 
 ## Build one with your changes
 
@@ -70,7 +71,7 @@ original code, undo your edits in `decomp/` (`git -C decomp checkout .`).
 
 On Windows write `py` instead of `python3`. It writes `.local/Fallout4_clang.exe`. It needs:
 
-- Clang 18 or newer: `apt install clang` on Ubuntu, or the LLVM installer on Windows (`--clang` names it when it is not found). Tested with Clang 21.
+- Clang 18 or newer: `apt install clang llvm` on Ubuntu, or the LLVM installer on Windows (`--clang` names it when it is not found). Tested with Clang 21.
 - The headers of Visual C++ 2012 and the Windows 8 SDK, unpacked with `decomp/tools/get_vs2012.py`, and `F4_MSVC_ROOT` set to that folder. None of Microsoft's
   programs run.
 - The branch `clang` of this repository, whose `decomp/` is f4_decomp's branch `clang`:
@@ -81,21 +82,47 @@ On Windows write `py` instead of `python3`. It writes `.local/Fallout4_clang.exe
 **The result is a Windows program on both systems.** On Linux it runs under Proton, like the game itself. It is not a native Linux game: the source calls
 Direct3D 11, XAudio2 and the Windows API, and the game's data comes from your own executable.
 
-**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile and 267,376 link; that was measured without a copy of the game, so a few more
-can drop out for lack of room for the jump. **No executable made this way has been started in the game yet.** Compiling everything took 6 minutes on a 32-thread
-PC, linking under a minute. The Windows builds of Python and Clang were tried under Wine: the test program below passes, and a sample of 60 files came
-out with the same code as on Linux. It has not been run on a real Windows PC.
+**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile. Put into a real 1.10.163 executable, without a PDB, 252,907 run from Clang's code and
+16,919 keep the game's, about 14,100 of them for a call that does not fit. In a comparison of each function with the game's version, 129,435 could be tested and 540
+behaved differently; with those left to the game (`--keep`, below) 252,367 are used and one difference is left. **No executable made
+with Clang has been started in the game yet.** Compiling everything took 6 to 8 minutes on a 32-thread PC, linking about 35 seconds. With the Windows builds of Python and LLVM
+the test program below passes under Wine, both ways of linking; nothing here has been run on a real Windows PC.
 
 **Your own changes** go in the same way: edit `decomp/`, run the command again. Only files that changed are compiled again; a changed header means all of them.
 
-**It is not checked against the game.** Clang writes different code from the original compiler, so a byte comparison is impossible. A mistake in the
-source that both compilers read differently shows only when the game runs. To find a function that breaks something, switch over fewer of them:
+**Link it like an ordinary program** with `--link`:
+
+    python3 tools/clang_exe.py --link --image /path/to/your/Fallout4.exe
+
+This needs `lld-link` as well (`apt install lld` on Ubuntu; part of the LLVM installer on Windows). Nothing is patched here: `tools/link_exe.py` turns your executable
+into one object file, `game.obj`, with the game's data and the code that is not built from source, and `lld-link` links it with an object file for each source
+file. The data is needed because the source has the game's code only: no strings, class tables or starting values of variables. Every reference
+goes by the address the function or variable has in the game, since files name the same thing differently. The object files are in `.local/clang/link/`; `game.obj` holds
+the game's data and code, so it stays on your PC like the executable.
+
+**What keeps the game's own code.** A function does when Clang does not take its source, when something it uses has no known address, when there is no room
+for the jump, or when a call does not fit the function it leads to. The source declares what it calls in every file anew, and some declarations miss arguments
+or expect a result that the function's own source does not return. The original compiler's code hid that because the values were still in their registers;
+Clang's code would crash. `tools/declarations.py` compares the two (it needs `llvm-undname`, in Ubuntu's package `llvm`; on Windows it uses the system's
+own `dbghelp.dll`). `.local/clang/clang.json` lists every such function with the reason. Correct the declaration in f4_decomp and the function is switched over.
+
+`--pdb FILE` takes the names in a PDB for this version of the game, if you have one, and links a few hundred functions more. `--check` instead of `--image`
+links everything without a copy of the game and counts.
+
+**Look for functions that behave differently** (Linux only):
+
+    python3 tools/compare_run.py --image /path/to/your/Fallout4.exe --new .local/Fallout4_clang.exe
+    cp .local/clang/compare.json different.json
+    python3 tools/clang_exe.py --image /path/to/your/Fallout4.exe --keep different.json
+
+The first command runs each function in both versions with the same made-up memory and arguments and compares what it returns and writes. The last one
+leaves the game's code wherever that differed. It is a hint and not proof: about half of the functions stop early without the running game and are not tested,
+and made-up input can be something the game never passes.
+
+**To find a function that breaks something in the game**, switch over fewer of them:
 
     python3 tools/clang_exe.py --image ... --half 0          one half of the functions; then 00 or 01, and so on
     python3 tools/clang_exe.py --image ... --only src/game/ai     only files or addresses with this text; --skip leaves some out
-
-A function keeps the game's own code when Clang does not take its source, when something it uses has no known address, or when there is no room for the
-jump. `.local/clang/clang.json` lists each with the reason. `--check` instead of `--image` links everything without a copy of the game and counts them.
 
 `tools/test_clang_exe.py` tests the tool without the game, on a small program that stands in for it (needs `lld-link`, and Wine on Linux).
 
