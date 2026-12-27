@@ -10,15 +10,15 @@ after the last section of a copy of your executable, and at the old address of e
 
 Clang's code is not the original's, so nothing is compared with the game: a wrong type in the source shows only when the game runs. --only, --skip and
 --half choose which functions are switched over, to find the one that breaks something. A function keeps the game's own code when it does not compile, when
-a name it needs has no known address, when it is too short for a jump, or when a call and the function it leads to disagree about arguments or result
-(declarations.py). compare_run.py finds more that go wrong; --keep leaves the game's code there as well. .local/clang/clang.json lists them with the reason.
+a name it needs has no known address, when it is too short for a jump, or when a call
+lacks something that clang/calls.py could not add. compare_run.py finds more that go wrong; --keep leaves the game's code there as well. .local/clang/clang.json lists them with the reason.
 
 Needs Clang 18 or newer, Python 3.10 or newer and the Visual C++ 2012 headers (F4_MSVC_ROOT, see decomp/tools/get_vs2012.py). The image must be Fallout 4 for PC,
 version 1.10.163, with plain code. The result and everything in .local/ holds the game's code: never share it."""
 import argparse, collections, hashlib, json, os, pickle, re, shutil, struct, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent)); import custom_exe as CE, declarations, link_exe as L
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import custom_exe as CE, link_exe as L
 from custom_exe import Fail, ROOT, RELATIVE
 CODE, WRITE = 0x20, 0x80000000
 BASE, END = 0x140000000, 0x148000000   # --check only: where the game is, and a place after it
@@ -59,10 +59,12 @@ def link(j):
         data, rels = o.sections[s]; at = {off: sym for off, sym, _ in rels}
         for k in range(0, len(data) - 11, 12):
             f, u = o.symbols[at[k]], o.symbols[at[k + 8]]; lo, hi, x = struct.unpack_from('<iii', data, k); entries[f[2]].append((f[1] + lo, o.symbols[at[k + 4]][1] + hi, u[2], u[1] + x))
-    misfit = lambda name: S['misfits'].get((None, name)) or S['misfits'].get((unit['source'], name))
     even = lambda sec, value: sec > 0 and not layout.flags[sec] & CODE and layout.align(sec) >= 16 and not value & 15
     def target(i):
-        name, value, sec, cl = o.symbols[i]; a = None if sec > 0 and (cl == 3 and o.names[sec] == name or o.names[sec].startswith('.xdata') or OWN.match(name)) else address(name)
+        name, value, sec, cl = o.symbols[i]; name = name.removeprefix('f4fit$')   # clang/calls.py gave this call what its declaration leaves out
+        if name.startswith('f4bad$'): raise Missing('a call that does not fit: ' + name[6:])   # and could not here
+        if name.startswith('f4at$'): a = int(name[5:], 16); return ('f' if a in S['code'] else 'g', a, 0)
+        a = None if sec > 0 and (cl == 3 and o.names[sec] == name or o.names[sec].startswith('.xdata') or OWN.match(name)) else address(name)
         if a is not None and a & 15 and even(sec, value):   # Clang counts on the alignment it gave this itself; the game's lies elsewhere
             if layout.flags[sec] & WRITE: raise Missing('less aligned in the game: ' + name)
             return ('s', sec, value)
@@ -93,7 +95,6 @@ def link(j):
                 if kind == 11:
                     r.append((off, 11, ('t', variable(o.symbols[sym][0]), even(o.symbols[sym][2], o.symbols[sym][1])))); continue
                 if kind != 1 and kind != 3 and kind not in RELATIVE: raise Missing('a reference of kind %d' % kind)
-                if kind in RELATIVE and layout.flags[s] & CODE and data[off - 1] in (0xe8, 0xe9) and misfit(o.symbols[sym][0]): raise Missing('%s in the call: %s' % (misfit(o.symbols[sym][0]), o.symbols[sym][0]))
                 r.append((off, kind, target(sym)))
         except Missing as e: ready[s] = e; raise
         ready[s] = (data or bytes(layout.size[s]), layout.align(s), layout.flags[s], r, entries.get(s, [])); return ready[s]
@@ -209,8 +210,6 @@ def main():
     known = {k: min(v) for k, v in known.items() if len(v) == 1}; o = build_and_match.Obj(runtime.read_bytes()); own = {nm for nm, v, sec, cl in o.symbols.values() if sec > 0 and cl == 2}
     if image: types = collections.Counter(struct.unpack('<Q', image.read(x, 8))[0] for k, x in known.items() if k.startswith('??_R0') and image.read(x, 8)); known['??_7type_info@@6B@'] = types.most_common(1)[0][0]
     else: known['??_7type_info@@6B@'] = BASE
-    callers, results = declarations.misfits(U, src) or (None, None)
-    if callers is None: say('llvm-undname is not here: calls are not checked against the functions they lead to'); callers = results = {}
     differ = {int(x['address'], 16) for x in json.loads(Path(a.keep).read_text())['different']} if a.keep else set()
     pdb, threads = {}, {}
     if a.pdb:
@@ -221,7 +220,7 @@ def main():
         if not both or wrong > len(both) // 50: raise Fail('%s does not belong to this version of the game: %d of %d functions are elsewhere' % (a.pdb, wrong, len(both)))
     state = W / 'state'
     while True:   # a runtime function that needs something this game does not have is left out, and with it whatever uses it
-        state.write_bytes(pickle.dumps(dict(tools=str(src / 'tools'), pdb=pdb, misfits=callers, known=known, general=wide, code=set(size), own=own, imports=imports(image) if image else {}, any=not image)))
+        state.write_bytes(pickle.dumps(dict(tools=str(src / 'tools'), pdb=pdb, known=known, general=wide, code=set(size), own=own, imports=imports(image) if image else {}, any=not image)))
         run, gone = link_runtime(state, runtime, own)
         if not gone: break
         own -= gone
@@ -268,7 +267,6 @@ def main():
             if image and room[x] < 5: why[x] = 'no room for a jump'
             elif image and any(x - image.base + k in fixed for k in range(-7, 5)): why[x] = 'the loader changes its first bytes'
             elif not pick(x, u, a): why[x] = 'not chosen'
-            elif x in results: why[x] = results[x] + ' is used'
             elif x in differ: why[x] = 'it behaved differently'
             elif image and any(t[0] == 't' and t[1] not in tls for _, _, t in secs[sec][3]): why[x] = 'a thread-local variable with an unknown offset'
             elif image and any(t[0] == 't' and t[2] and tls[t[1]] & 15 for _, _, t in secs[sec][3]): why[x] = 'less aligned in the game'

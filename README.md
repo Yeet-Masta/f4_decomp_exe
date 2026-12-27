@@ -82,10 +82,10 @@ On Windows write `py` instead of `python3`. It writes `.local/Fallout4_clang.exe
 **The result is a Windows program on both systems.** On Linux it runs under Proton, like the game itself. It is not a native Linux game: the source calls
 Direct3D 11, XAudio2 and the Windows API, and the game's data comes from your own executable.
 
-**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile. Put into a real 1.10.163 executable, without a PDB, 252,907 run from Clang's code and
-16,919 keep the game's, about 14,100 of them for a call that does not fit. In a comparison of each function with the game's version, 129,435 could be tested and 540
-behaved differently; with those left to the game (`--keep`, below) 252,367 are used and one difference is left. **No executable made
-with Clang has been started in the game yet.** Compiling everything took 6 to 8 minutes on a 32-thread PC, linking about 35 seconds. With the Windows builds of Python and LLVM
+**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile. Put into a real 1.10.163 executable, without a PDB, 265,541 run from Clang's code and
+4,285 keep the game's. In a comparison of each function with the game's version, 134,436 could be tested and 567 behaved differently; with those left to
+the game (`--keep`, below) 264,974 are used and three differences are left. **No executable made
+with Clang has been started in the game yet.** Compiling everything took 8 minutes on a 32-thread PC, linking about 25 seconds. With the Windows builds of Python and LLVM
 the test program below passes under Wine, both ways of linking; nothing here has been run on a real Windows PC.
 
 **Your own changes** go in the same way: edit `decomp/`, run the command again. Only files that changed are compiled again; a changed header means all of them.
@@ -101,10 +101,9 @@ goes by the address the function or variable has in the game, since files name t
 the game's data and code, so it stays on your PC like the executable.
 
 **What keeps the game's own code.** A function does when Clang does not take its source, when something it uses has no known address, when there is no room
-for the jump, or when a call does not fit the function it leads to. The source declares what it calls in every file anew, and some declarations miss arguments
-or expect a result that the function's own source does not return. The original compiler's code hid that because the values were still in their registers;
-Clang's code would crash. `tools/declarations.py` compares the two (it needs `llvm-undname`, in Ubuntu's package `llvm`; on Windows it uses the system's
-own `dbghelp.dll`). `.local/clang/clang.json` lists every such function with the reason. Correct the declaration in f4_decomp and the function is switched over.
+for the jump, or when a call lacks an argument or result that could not be worked out. The source often leaves such things out of its declarations; the original compiler's
+code hid that because the values were still in their registers. f4_decomp's `clang/calls.py` adds them (its `clang/HANDOFF.md` says how), and marks the few
+calls where it can't. `.local/clang/clang.json` lists every function that keeps the game's code, with the reason.
 
 `--pdb FILE` takes the names in a PDB for this version of the game, if you have one, and links a few hundred functions more. `--check` instead of `--image`
 links everything without a copy of the game and counts.

@@ -115,7 +115,8 @@ def source(path, new, pieces, entries, tls, names):
             call = 4 <= kind <= 9 and flags & CODE and b[off - 1] in (0xe8, 0xe9); fmt = '<q' if kind == 1 else '<i'
             if what == 's': to = own[x]; struct.pack_into(fmt, b, off, struct.unpack_from(fmt, b, off)[0] + value)
             elif what == 'f' and call and x in names['new']: to = o.extern('f_%x' % x)
-            elif what in 'fg' and x == names['base']: to = o.extern('__ImageBase')   # the linker's own name for it
+            elif what in 'fg' and x < names['base'] + 0x1000:   # before the first section (a table's start, less its first index): counted from the linker's own name for the beginning
+                to = o.extern('__ImageBase'); struct.pack_into(fmt, b, off, struct.unpack_from(fmt, b, off)[0] + x - names['base'])
             elif what in 'fg': to = o.extern('g_%x' % x); used.add(x)
             elif what == 'r': to = o.extern('r_' + x)
             elif what == 'i': to = o.extern('g_%x' % names['imports'][x]); used.add(names['imports'][x])

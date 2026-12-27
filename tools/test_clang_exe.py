@@ -13,7 +13,7 @@ extern int g_count; extern __declspec(thread) int t_value; extern const char g_t
 extern "C" __declspec(dllimport) unsigned long __stdcall GetTickCount();
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 extern "C" unsigned __int64 strlen(const char *);
-int helper(int); int calls(int); int global(int); int thread(int); int imported(int); int throws(int); int catches(int); int choose(int); int table(int); int text(int); int half(int); int unnamed(int); int virt(Shape *, int); int fails(int); int tiny(int);
+int helper(int); int calls(int); int global(int); int thread(int); int imported(int); int throws(int); int catches(int); int choose(int); int table(int); int text(int); int half(int); int unnamed(int); int virt(Shape *, int); int fails(int); int tiny(int); int sum(int, int, int); int passes(int, int, int); int gives(int, int, int);
 '''
 BODY = {   # N is 0 in the program and 1000 in the source
     'helper': 'int helper(int x) { return x * 3 + N; }',
@@ -31,15 +31,20 @@ BODY = {   # N is 0 in the program and 1000 in the source
     'virt': 'int virt(Shape *s, int x) { return s->area(x) + N; }',
     'Shape::area': 'int Shape::area(int x) { return side * x + N; }',
     'tiny': 'int tiny(int x) { return x + N; }',
+    'sum': 'int sum(int x, int y, int z) { return x + y * 10 + z * 100 + N; }',
+    'passes': 'int passes(int x, int y, int z) { return sum(x, y, z) + N; }',
+    'gives': 'int gives(int x, int y, int z) { return sum(x, 7, z); }',
     'fails': 'int fails(int x) { return x + N; }',   # its source does not compile: keeps the program's code
 }
+# The source can leave out arguments and results that the original compiler's code hands on all the same: what the source says instead, and what clang/registers.json then has to say
+SHORT = {'passes': ('?passes@@YAHH@Z', 'int sum_short(); int passes(int x) { return sum_short() + N; }'), 'gives': ('?gives@@YAXHHH@Z', 'void sum_shorter(int); void gives(int x, int y, int z) { sum_shorter(x); }')}
 MAIN = r'''
 int g_count = 4; __declspec(thread) int t_value = 6; __declspec(thread) int t_other = 1; extern const char g_text[] = "some text"; Shape::~Shape() {}
 extern "C" int printf(const char *, ...);
 int main() {
     Shape s; s.side = 9; int (*const f[])(int) = {helper, calls, global, thread, imported, catches, choose, table, text, half, unnamed, fails, tiny};
     for (int i = 0; i < 13; ++i) { printf("%d:", i); for (int x = 0; x < 6; ++x) printf(" %d", f[i](x)); printf("\n"); }
-    printf("virt: %d %d\n", virt(&s, 3), t_other); try { throws(8); } catch (int e) { printf("caught %d\n", e); } return 0;
+    printf("virt: %d %d\n", virt(&s, 3), t_other); printf("short: %d %d\n", passes(1, 2, 3), gives(4, 5, 6)); try { throws(8); } catch (int e) { printf("caught %d\n", e); } return 0;
 }
 '''
 
@@ -48,16 +53,6 @@ def run(*c, **k):
     r = subprocess.run([str(x) for x in c], capture_output=True, text=True, errors='replace', **k)
     if r.returncode: sys.exit('failed: %s\n%s' % (' '.join(map(str, c))[:300], (r.stdout + r.stderr)[-3000:]))
     return r.stdout
-
-
-def declared():
-    """The check of calls against the functions they lead to, on names made up for it."""
-    sys.path.insert(0, str(HERE)); import declarations
-    f = {'0x10': '?a@@YAXPEAXH@Z', '0x20': '?b@@YAXXZ', '0x30': '?c@@YAHMH@Z', '0x40': '?d@@YA_NPEAX@Z', '0x50': '?e@@YAHPEAX@Z'}   # void a(void*, int), void b(), int c(float, int), bool d(void*), int e(void*)
-    calls = {'?a@x@@YAXPEAX@Z': '0x10', '?b@x@@YAPEAXXZ': '0x20', '?c@x@@YAHHH@Z': '0x30', '?d@x@@YAPEAXPEAX@Z': '0x40', '?e@x@@YAHPEAX@Z': '0x50'}   # void a(void*), void* b(), int c(int, int), void* d(void*), int e(void*)
-    r = declarations.misfits([dict(source='none', functions=[dict(address=k, symbol=v) for k, v in f.items()], symbols=calls)], HERE)
-    want = {(None, '?a@x@@YAXPEAX@Z'): 'fewer arguments', (None, '?c@x@@YAHHH@Z'): 'a number of another kind'}, {0x20: 'a result it does not return', 0x40: 'a larger result'}
-    print('declarations: not tested, llvm-undname is missing' if r is None else 'ok: declarations that do not fit are found' if r == want else 'WRONG: declarations: %s' % (r,)); return r in (None, want)
 
 
 def main():
@@ -75,9 +70,11 @@ def main():
         o = B.Obj((t / 'game.obj').read_bytes()); names = {v[0]: len(o.sections[v[2]][0]) for v in o.symbols.values() if v[2] > 0 and o.names[v[2]].startswith('.text') and v[3] == 2 and v[1] == 0}
         of = lambda k: next(n for n in names if n.startswith('?area@Shape@@' if '::' in k else '?%s@@' % k))
         root = t / 'src'; shutil.rmtree(root, ignore_errors=True); shutil.copytree(src / 'clang', root / 'clang'); shutil.copytree(src / 'tools', root / 'tools'); (root / 'build/units').mkdir(parents=True); (root / 'include').mkdir(); (root / 'src').mkdir()
-        text = HEAD + '#define N 1000\n' + ''.join('// @f4 %#x\n%s\n' % (at[of(k)], BODY[k] if k != 'fails' else 'int fails(int x) { return nothing; }') for k in order); (root / 'src/a.cpp').write_text(text)
-        known = {n: hex(x) for n, x in at.items() if n not in names and not n.startswith('__imp_')}; known.pop('strlen', None)
-        (root / 'build/units/a.json').write_text(json.dumps(dict(units=[dict(source='src/a.cpp', flags=['/O2', '/EHsc', '/GS-', '/GR-'], include=[], functions=[dict(address=hex(at[of(k)]), symbol=of(k), size=names[of(k)]) for k in order], symbols=known)])))
+        text = HEAD + '#define N 1000\n' + ''.join('// @f4 %#x\n%s\n' % (at[of(k)], SHORT[k][1] if k in SHORT else BODY[k] if k != 'fails' else 'int fails(int x) { return nothing; }') for k in order)
+        text = text.replace(' int passes(int, int, int); int gives(int, int, int);', ''); (root / 'src/a.cpp').write_text(text)
+        known = {n: hex(x) for n, x in at.items() if n not in names and not n.startswith('__imp_')}; known.pop('strlen', None); total = hex(at[of('sum')]); known.update({'?sum_short@@YAHXZ': total, '?sum_shorter@@YAXH@Z': total}); needs = {'0': 4, '1': 4, '2': 4}
+        (root / 'clang/registers.json').write_text(json.dumps({'src/a.cpp': dict(needs={total: needs}, calls={hex(at[of('passes')]): {total: {k: ['in', k] for k in needs}}, hex(at[of('gives')]): {total: {'0': ['in', '0'], '1': ['const', 7], '2': ['in', '2']}}}, results={hex(at[of('gives')]): ['ret', 4, [total]]})}))
+        (root / 'build/units/a.json').write_text(json.dumps(dict(units=[dict(source='src/a.cpp', flags=['/O2', '/EHsc', '/GS-', '/GR-'], include=[], functions=[dict(address=hex(at[of(k)]), symbol=SHORT[k][0] if k in SHORT else of(k), size=names[of(k)]) for k in order], symbols=known)])))
         x = B.Image(t / 'game.exe'); p = at[of('calls')]; (root / 'build/image_check.json').write_text(json.dumps(dict(need=1, probes=[dict(address=hex(p), size=16, sha256=hashlib.sha256(x.read(p, 16)).hexdigest())])))
         print(run(sys.executable, HERE / 'clang_exe.py', '--image', t / 'game.exe', '--source', root, '--out', t / 'new.exe', '--work', t / 'work').strip())
         print(run(sys.executable, HERE / 'clang_exe.py', '--link', '--lld', a.lld, '--image', t / 'game.exe', '--source', root, '--objects', t / 'work/obj', '--out', t / 'linked.exe', '--work', t / 'work2').strip())
@@ -85,7 +82,7 @@ def main():
         # what the new program has to print: the same main() with the source's functions, except the one that does not compile, built the ordinary way
         (t / 'want.cpp').write_text(HEAD + ''.join('#undef N\n#define N %d\n%s\n' % (0 if k == 'fails' else 1000, BODY[k]) for k in order)); run(*cl, '/O2', '/Fo%s' % (t / 'want.obj'), '--', t / 'want.cpp')
         run(a.lld, '/nologo', '/out:%s' % (t / 'want.exe'), '/subsystem:console,5.02', '/libpath:%s' % vc, '/nodefaultlib:uuid.lib', '/nodefaultlib:kernel32.lib', t / 'want.obj', t / 'main.obj', 'libcmt.lib', 'oldnames.lib', um); want = run(*wine, t / 'want.exe', env=env)
-    ok = new == want and new != old; print('ok: with the source put in, the program prints the %d lines the source should give' % len(new.splitlines()) if ok else 'WRONG\nbefore:\n%s\nafter:\n%s\nexpected:\n%s' % (old, new, want)); print('ok: linked with lld-link it prints the same' if linked == want else 'WRONG: linked with lld-link it prints:\n' + linked); return 0 if declared() and ok and linked == want else 1
+    ok = new == want and new != old; print('ok: with the source put in, the program prints the %d lines the source should give' % len(new.splitlines()) if ok else 'WRONG\nbefore:\n%s\nafter:\n%s\nexpected:\n%s' % (old, new, want)); print('ok: linked with lld-link it prints the same' if linked == want else 'WRONG: linked with lld-link it prints:\n' + linked); return 0 if ok and linked == want else 1
 
 
 if __name__ == '__main__':
