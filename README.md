@@ -125,6 +125,9 @@ and made-up input can be something the game never passes.
 
 `tools/test_clang_exe.py` tests the tool without the game, on a small program that stands in for it (needs `lld-link`, and Wine on Linux).
 
+**When it crashes**, `python3 tools/where.py --exe .local/Fallout4_clang.exe <offset>` names the function at a crash address. `tools/clang_keep.json` is a ready list for `--keep`: the
+567 functions that behaved differently with Clang 21. [WINDOWS_HANDOFF.md](WINDOWS_HANDOFF.md) goes through a test on a Windows PC step by step.
+
 ## Start it
 
 Put the new executable in a **copy** of your game folder in place of `Fallout4.exe` and start the game as usual, with Steam running. Keep your original
