@@ -48,6 +48,7 @@ def link(j):
     n = struct.unpack_from('<I', b, 8)[0]; weak = {}   # a weak name stands for another one when nobody defines it
     for i, (_, _, sec, cl) in o.symbols.items():
         if cl == 105: weak[i] = struct.unpack_from('<I', b, n + 18 * (i + 1))[0]
+    exact = known.keys() | S['known'].keys()
     def address(name):
         return next((t[k] for t in (known, S['known']) for k in (name, plain(name)) if k in t), S['general'].get(general(plain(name))))
     for i, (name, value, sec, cl) in o.symbols.items():
@@ -65,6 +66,8 @@ def link(j):
         if name.startswith('f4bad$'): raise Missing('a call that does not fit: ' + name[6:])   # and could not here
         if name.startswith('f4at$'): a = int(name[5:], 16); return ('f' if a in S['code'] else 'g', a, 0)
         a = None if sec > 0 and (cl == 3 and o.names[sec] == name or o.names[sec].startswith('.xdata') or OWN.match(name)) else address(name)
+        if a is not None and sec > 0 and cl == 2 and layout.flags[sec] & CODE and name not in exact and plain(name) not in exact and whole(sec):
+            return ('s', sec, value)   # Visual C++ inlined this: the game's own copy may come from another file's class, which takes its arguments another way
         if a is not None and a & 15 and even(sec, value):   # Clang counts on the alignment it gave this itself; the game's lies elsewhere
             if layout.flags[sec] & WRITE: raise Missing('less aligned in the game: ' + name)
             return ('s', sec, value)
@@ -82,7 +85,14 @@ def link(j):
         if name in S['imports']: return ('j', name, 0)
         if name[:6] == '__imp_' and address(name[6:]) is not None: return ('p', address(name[6:]), 0)   # declared as an import, but the game has it itself
         raise Missing(name)
-    ready = {}
+    ready = {}; complete = {}
+    def whole(s):
+        """Whether everything this section needs can be linked."""
+        if s not in complete:
+            complete[s] = True   # also the answer for a function that calls itself
+            try: complete[s] = all([whole(x) for x in [t[1] for _, _, t in section(s)[3] if t[0] == 's'] + [e[2] for e in section(s)[4]]])
+            except Missing: complete[s] = False
+        return complete[s]
     def section(s):
         """What a section holds and refers to, and the sections it needs."""
         if s in ready:
