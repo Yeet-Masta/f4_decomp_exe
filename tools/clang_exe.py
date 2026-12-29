@@ -293,7 +293,7 @@ def main():
     # 3. thread-local variables
     uses = {}; found = set()
     if a.pdb and a.write_names:   # what this link took from the PDB: with it, the next one does without
-        where = {k: hex(v) for taken in [TAKEN, *(x[3] for x in R)] for k, v in taken.items()}; Path(a.write_names).write_bytes(('{"names": {\n' + ',\n'.join('%s: %s' % (json.dumps(k), json.dumps(v)) for k, v in sorted(where.items())) + '},\n"threads": ' + json.dumps(dict(sorted(threads.items()))) + '}\n').encode()); say(len(where), 'names of the PDB written to', a.write_names)
+        where = {k: hex(v) for taken in [TAKEN, *(x[3] for x in R if len(x) > 3)] for k, v in taken.items()}; Path(a.write_names).write_bytes(('{"names": {\n' + ',\n'.join('%s: %s' % (json.dumps(k), json.dumps(v)) for k, v in sorted(where.items())) + '},\n"threads": ' + json.dumps(dict(sorted(threads.items()))) + '}\n').encode()); say(len(where), 'names of the PDB written to', a.write_names)
     R = [x[:3] for x in R]
     for m, secs, w in R:
         for x, y in w.items():
