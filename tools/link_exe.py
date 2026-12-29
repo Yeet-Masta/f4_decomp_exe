@@ -7,6 +7,9 @@ data by distance. A function that is built from source is wiped from it, except 
 file becomes an object file whose names are addresses (g_<address>: in the game, f_<address>: a function built from source), so that all files mean the same by
 the same name. lld-link does the rest: it places the new code, fills in every reference and writes the tables for exceptions and for moving the program.
 
+With alone (clang_exe.py --data-only), none of the game's code goes in: every pointer to a function leads to the new one, and what the game's compiler and linker made
+themselves (steps from a base class back to the whole object, calls to imported functions) is written anew. The place of the old code stays empty, so that anything that still went there would stop at once.
+
 Afterwards the header gets the places of the game's import and export tables, which lie in its data. game.obj holds the game's code and data: never share it."""
 import collections, os, shutil, struct, subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -52,8 +55,9 @@ def layout(image):
     return opt, [(d[q:q + 8].rstrip(b'\0').decode(), *struct.unpack_from('<IIII', d, q + 8), struct.unpack_from('<I', d, q + 36)[0]) for q in range(first, first + 40 * struct.unpack_from('<H', d, pe + 6)[0], 40)]
 
 
-def game(image, pointers, new, size, used, path):
-    """game.obj. pointers: the places the loader adjusts; new: the functions built from source; used: the addresses the other files refer to."""
+def game(image, pointers, new, size, used, path, alone=None):
+    """game.obj. pointers: the places the loader adjusts; new: the functions built from source; used: the addresses the other files refer to;
+    alone: gives the name of what replaces the code at an address, where none of the game's own code is to go in."""
     opt, order = layout(image); d = image.data; o = Coff(); S = {n: (va, vs, rs, ro) for n, vs, va, rs, ro, _ in order}; T = S['.text']
     raw = lambda s, n: bytearray(d[s[3]:s[3] + min(s[2], n)].ljust(n, b'\0')); text = raw(T, T[1])
     for n, vs, va, rs, ro, fl in order:   # code in a section of its own right behind it
@@ -62,8 +66,13 @@ def game(image, pointers, new, size, used, path):
     parts += [(n, S[n][0], raw(S[n], S[n][1]), DATA | READ | f) for n, f in (('.tls', WRITE), ('.rsrc', 0)) if n in S]; other = {n for n, *_ in order} - {n for n, *_ in parts} - {'.pdata', '.reloc'} - {n for n, *_, fl in order if fl & RUN}
     if other: raise RuntimeError('the executable has sections this does not know: %s' % ', '.join(sorted(other)))
     rel = collections.defaultdict(list); gone = bytearray(len(text) + 16)
-    for x in new:   # wiped, but for the jump
+    if alone: text = parts[0][2]; text[:] = bytes(len(text)); gone[:] = b'\1' * len(gone)
+    for x in () if alone else new:   # wiped, but for the jump
         at = x - image.base - T[0]; n = max(size[x], 5); text[at:at + n] = b'\xe9' + bytes(4) + b'\xcc' * (n - 5); rel['.text'].append((at + 1, REL32, o.extern('f_%x' % x))); gone[at:at + n] = b'\1' * n
+    if alone:   # the names first: the sections' own come right behind them
+        for rva in sorted(pointers):
+            v = struct.unpack('<Q', image.read(image.base + rva, 8))[0]
+            if T[0] <= v - image.base < T[0] + len(text) and not T[0] <= rva < T[0] + len(text): o.extern(alone(v))
     symbol = {}
     for k, (name, va, b, fl) in enumerate(parts): symbol[name] = k + len(o.symbols)
     base = len(o.symbols)
@@ -74,7 +83,9 @@ def game(image, pointers, new, size, used, path):
     for rva in sorted(pointers):
         k, name, va = inside(rva); at = rva - va
         if name == '.text' and gone[at]: continue
-        b = parts[k][2]; to = struct.unpack_from('<Q', b, at)[0] - image.base; j, _, first = inside(to); struct.pack_into('<Q', b, at, to - first); rel[name].append((at, ADDR64, base + j))
+        b = parts[k][2]; to = struct.unpack_from('<Q', b, at)[0] - image.base; j, _, first = inside(to)
+        if alone and j == 0: struct.pack_into('<Q', b, at, 0); rel[name].append((at, ADDR64, o.extern(alone(to + image.base)))); continue
+        struct.pack_into('<Q', b, at, to - first); rel[name].append((at, ADDR64, base + j))
     where = next((k for k, x in enumerate(parts) if x[0] == '.rsrc'), None); rsrc = parts[where][2] if where is not None else None
     def tree(at):   # the resources' own table holds places in the program
         named_, ids = struct.unpack_from('<HH', rsrc, at + 12)
@@ -92,7 +103,7 @@ def game(image, pointers, new, size, used, path):
         k, name, va = inside(info & ~1); n = len(out); out += struct.pack('<III', lo - T[0], hi - T[0], info - va); r += [(n, ADDR32NB, base), (n + 4, ADDR32NB, base), (n + 8, ADDR32NB, base + k)]
     o.section('.pdata', bytes(out), DATA | READ, 4, r)
     limit = S['.data'][0] + start; bss = len(parts) + 1; u64 = lambda i: struct.unpack_from('<II', d, opt + 112 + 8 * i)[0] + image.base
-    for name, x in [('g_%x' % x, x) for x in used] + [(n, u64(i)) for n, i in (('_tls_used', 9), ('_load_config_used', 10)) if u64(i) > image.base] + [ ('game_start', struct.unpack_from('<I', d, opt + 16)[0] + image.base)]:
+    for name, x in [('g_%x' % x, x) for x in used] + [(n, u64(i)) for n, i in (('_tls_used', 9), ('_load_config_used', 10)) if u64(i) > image.base] + ([] if alone else [('game_start', struct.unpack_from('<I', d, opt + 16)[0] + image.base)]):
         rva = x - image.base
         if name in o.index: continue
         k, _, va = inside(rva)
@@ -117,6 +128,8 @@ def source(path, new, pieces, entries, tls, names):
             elif what == 'f' and call and x in names['new']: to = o.extern('f_%x' % x)
             elif what in 'fg' and x < names['base'] + 0x1000:   # before the first section (a table's start, less its first index): counted from the linker's own name for the beginning
                 to = o.extern('__ImageBase'); struct.pack_into(fmt, b, off, struct.unpack_from(fmt, b, off)[0] + x - names['base'])
+            elif what in 'fg' and x in names.get('other', ()): to = o.extern(names['other'][x])   # --data-only: what replaces the game's code
+            elif what == 'f' and names.get('alone') and x in names['new']: to = o.extern('f_%x' % x)
             elif what in 'fg': to = o.extern('g_%x' % x); used.add(x)
             elif what == 'r': to = o.extern('r_' + x)
             elif what == 'i': to = o.extern('g_%x' % names['imports'][x]); used.add(names['imports'][x])
@@ -144,16 +157,25 @@ def stubs(path, calls, pointers, imports):
     o.write(path); return used
 
 
+def steps(path, thunks, new):
+    """Steps from a base class back to the whole object, which stand in the class tables: {address: (distance, function)}."""
+    o = Coff()
+    for x, (n, to) in sorted(thunks.items()):
+        code = (b'\x48\x83\xe9' + struct.pack('<b', n) if -128 <= n < 128 else b'\x48\x81\xe9' + struct.pack('<i', n)) + b'\xe9'
+        i = o.extern('f_%x' % to); o.section('.f4code', code + bytes(4), CODE | READ | RUN, 16, [(len(code), REL32, i)]); o.define('t_%x' % x, len(o.sections), 0)
+    o.write(path)
+
+
 def lld(name=None):
     x = name or next((x for x in map(shutil.which, ('lld-link', *('lld-link-%d' % i for i in range(30, 17, -1)))) if x), None)
     if not x: raise RuntimeError('lld-link is not here: on Ubuntu it is in the package lld, on Windows it comes with LLVM (--lld names it)')
     return x
 
 
-def run(tool, image, objects, out, jobs):
+def run(tool, image, objects, out, jobs, start=None):
     """Call the linker and check that the game's parts are where they have to be; then point the header at the game's import and export tables."""
-    opt, S = layout(image); d = image.data; major, minor = struct.unpack_from('<HH', d, opt + 48); stack = struct.unpack_from('<QQQQ', d, opt + 72); part = Path(str(out) + '.part'); listing = part.with_name(part.name + '.rsp')
-    listing.write_text('\n'.join('"%s"' % x for x in ['/out:%s' % part, '/entry:game_start', '/subsystem:%s,%d.%02d' % ({2: 'windows', 3: 'console'}[struct.unpack_from('<H', d, opt + 68)[0]], major, minor), '/base:%#x' % image.base, '/nodefaultlib', '/dynamicbase', '/opt:noref,noicf', '/merge:.bss=.data', '/stack:%d,%d' % stack[:2], '/heap:%d,%d' % stack[2:], '/threads:%d' % jobs, '/ignore:4078', *map(str, objects)]), encoding='utf-8')
+    out = Path(out); opt, S = layout(image); d = image.data; major, minor = struct.unpack_from('<HH', d, opt + 48); stack = struct.unpack_from('<QQQQ', d, opt + 72); part = Path(str(out) + '.part'); listing = part.with_name(part.name + '.rsp')
+    listing.write_text('\n'.join('"%s"' % x for x in ['/out:%s' % part, '/entry:%s' % (start or 'game_start'), '/subsystem:%s,%d.%02d' % ({2: 'windows', 3: 'console'}[struct.unpack_from('<H', d, opt + 68)[0]], major, minor), '/base:%#x' % image.base, '/nodefaultlib', '/dynamicbase', '/opt:noref,noicf', '/merge:.bss=.data', '/stack:%d,%d' % stack[:2], '/heap:%d,%d' % stack[2:], '/threads:%d' % jobs, '/ignore:4078', '/map:%s' % out.with_suffix('.map'), *map(str, objects)]), encoding='utf-8')
     r = subprocess.run([tool, '/nologo', '@' + str(listing)], capture_output=True, text=True, errors='replace'); listing.unlink()
     if r.returncode: raise RuntimeError('lld-link stopped:\n' + (r.stdout + r.stderr)[-3000:])
     b = bytearray(part.read_bytes()); part.unlink()
@@ -162,4 +184,11 @@ def run(tool, image, objects, out, jobs):
     for n, vs, va, *_ in S:
         if n in ('.text', '.rdata', '.data') and at.get(n) != va: raise RuntimeError('%s lies at %#x instead of %#x' % (n, at.get(n, 0), va))
     for i in (0, 1, 12): b[o2 + 112 + 8 * i:o2 + 120 + 8 * i] = d[opt + 112 + 8 * i:opt + 120 + 8 * i]
+    if start:   # the empty place of the game's code: no bytes in the file, and nothing to run there
+        pe = struct.unpack_from('<I', b, 60)[0]; first = o2 + struct.unpack_from('<H', b, pe + 20)[0]; rows = range(first, first + 40 * len(N), 40); q = next(q for q in rows if b[q:q + 8].rstrip(b'\0') == b'.text'); n, at = struct.unpack_from('<II', b, q + 16)
+        full = [k for k in range(at, at + n) if b[k] not in (0, 0xcc)]   # lld-link fills up the last page with 0xcc
+        if full: raise RuntimeError('.text is not empty: %d bytes from %#x to %#x, %s' % (len(full), full[0] - at + image.base + struct.unpack_from('<I', b, q + 12)[0], full[-1] - at + image.base + struct.unpack_from('<I', b, q + 12)[0], bytes(b[full[0]:full[0] + 32]).hex()))
+        for k in rows:
+            if struct.unpack_from('<I', b, k + 20)[0] > at: struct.pack_into('<I', b, k + 20, struct.unpack_from('<I', b, k + 20)[0] - n)
+        struct.pack_into('<II', b, q + 16, 0, 0); struct.pack_into('<I', b, q + 36, ZERO | READ); del b[at:at + n]
     part.write_bytes(b); os.replace(part, out); return N

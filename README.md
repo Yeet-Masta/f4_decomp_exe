@@ -82,11 +82,9 @@ On Windows write `py` instead of `python3`. It writes `.local/Fallout4_clang.exe
 **The result is a Windows program on both systems.** On Linux it runs under Proton, like the game itself. It is not a native Linux game: the source calls
 Direct3D 11, XAudio2 and the Windows API, and the game's data comes from your own executable.
 
-**How far it is.** With Clang 21, 269,736 of the source's 269,826 functions compile. Put into a real 1.10.163 executable, without a PDB, 265,541 run from Clang's code and
-4,285 keep the game's. In a comparison of each function with the game's version, 134,436 could be tested and 567 behaved differently; with those left to
-the game (`--keep`, below) 264,974 are used and three differences are left. **No executable made
-with Clang has been started in the game yet.** Compiling everything took 8 minutes on a 32-thread PC, linking about 25 seconds. With the Windows builds of Python and LLVM
-the test program below passes under Wine, both ways of linking; nothing here has been run on a real Windows PC.
+**How far it is.** With Clang 21, all 269,826 functions of the source compile. With `--link --data-only` (below) the executable has the game's data and none of its code:
+269,808 functions come from Clang, 18 are left out because nothing calls them any more. A save in Sanctuary loads on Windows and its dialogue scene is drawn. Walking,
+shooting, the Pip-Boy, quicksave and quickload work; fights and other places have not been tried. About 70 functions behave differently in the comparison below. Compiling everything takes about 5 minutes on a 22-thread PC, linking about 90 seconds.
 
 **Your own changes** go in the same way: edit `decomp/`, run the command again. Only files that changed are compiled again; a changed header means all of them.
 
@@ -99,6 +97,11 @@ into one object file, `game.obj`, with the game's data and the code that is not 
 file. The data is needed because the source has the game's code only: no strings, class tables or starting values of variables. Every reference
 goes by the address the function or variable has in the game, since files name the same thing differently. The object files are in `.local/clang/link/`; `game.obj` holds
 the game's data and code, so it stays on your PC like the executable.
+
+**With the game's data only**, add `--data-only`. Then none of the game's code goes in. Every pointer to a function in the data leads to the new function. What the original
+compiler and linker made by themselves is written anew: steps from a base class back to the whole object, and calls to imported functions. A few small functions that no source
+file has are in `tools/clang_runtime.cpp`. The place of the old code stays empty and cannot run, so anything that still went there would stop at once. When something has no
+replacement the tool lists the addresses and makes no executable. No PDB is needed: the names it had are in f4_decomp's `clang/pdb_names.json`.
 
 **What keeps the game's own code.** A function does when Clang does not take its source, when something it uses has no known address, when there is no room
 for the jump, or when a call lacks an argument or result that could not be worked out. The source often leaves such things out of its declarations; the original compiler's

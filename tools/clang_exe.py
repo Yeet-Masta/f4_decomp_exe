@@ -97,14 +97,20 @@ def link(j):
         for k in range(0, len(data) - 11, 12):
             f, u = o.symbols[at[k]], o.symbols[at[k + 8]]; lo, hi, x = struct.unpack_from('<iii', data, k); entries[f[2]].append((f[1] + lo, o.symbols[at[k + 4]][1] + hi, u[2], u[1] + x))
     even = lambda sec, value: sec > 0 and not layout.flags[sec] & CODE and layout.align(sec) >= 16 and not value & 15
+    ends = collections.defaultdict(set)
+    for _, v, s, _ in o.symbols.values(): ends[s].add(v)
+    room = lambda sec, value: min([v for v in ends[sec] if v > value], default=layout.size[sec]) - value   # nothing that needs 16 bytes in line is read from less than that
     def target(i):
         name, value, sec, cl = o.symbols[i]; name = name.removeprefix('f4fit$')   # clang/calls.py gave this call what its declaration leaves out
         if name.startswith('f4bad$'): raise Missing('a call that does not fit: ' + name[6:])   # and could not here
-        if name.startswith('f4at$'): a = int(name[5:], 16); return ('f' if a in S['code'] else 'g', a, 0)
+        if name.startswith('f4at$'):
+            a = int(name[5:], 16)
+            if not S['any'] and not any(lo <= a < hi for lo, hi in S['inside']): raise Missing('not in this program: ' + name)
+            return ('f' if a in S['code'] else 'g', a, 0)
         a = None if sec > 0 and (cl == 3 and o.names[sec] == name or o.names[sec].startswith('.xdata') or OWN.match(name)) else address(name)
         if a is not None and sec > 0 and cl == 2 and layout.flags[sec] & CODE and not exact(name) and not exact(plain(name)) and whole(sec):
             return ('s', sec, value)   # Visual C++ inlined this: the game's own copy may come from another file's class, which takes its arguments another way
-        if a is not None and a & 15 and even(sec, value) and not name.startswith('??_R0'):   # Clang counts on the alignment it gave this itself; the game's lies elsewhere. A type's descriptor is only pointed at
+        if a is not None and a & 15 and even(sec, value) and not name.startswith('??_R0') and room(sec, value) >= 16:   # Clang counts on the alignment it gave this itself; the game's lies elsewhere. A type's descriptor is only pointed at
             if layout.flags[sec] & WRITE: raise Missing('less aligned in the game: ' + name)
             return ('s', sec, value)
         if a is not None: return ('f' if a in S['code'] else 'g', a, 0)
@@ -122,6 +128,8 @@ def link(j):
         if name[:6] == '__imp_' and (name[6:] in S['imports'] or S['any']): return ('i', name[6:], 0)
         if name in S['imports']: return ('j', name, 0)
         if name[:6] == '__imp_' and address(name[6:]) is not None: return ('p', address(name[6:]), 0)   # declared as an import, but the game has it itself
+        at = known.get('__imp_' + plain(name)); n = next((n for n, x in S['imports'].items() if x == at), None) if at else None
+        if n: return ('j', n, 0)   # a call to an import that clang/calls.py mended; some of them go by number in the game
         raise Missing(name)
     ready = {}; complete = {}
     def whole(s):
@@ -201,7 +209,7 @@ def imports(image):
         while names:
             x = struct.unpack('<Q', image.read(image.base + names + 8 * k, 8))[0]
             if not x: break
-            if not x >> 63: r.setdefault(text(image.base + x + 2), image.base + first + 8 * k)
+            r.setdefault('%s#%d' % (text(image.base + dll), x & 0xffff) if x >> 63 else text(image.base + x + 2), image.base + first + 8 * k)   # some DLLs are asked for a number instead of a name
             k += 1
         rva += 20
     return r
@@ -224,7 +232,7 @@ def pick(a, unit, args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('--image'); ap.add_argument('--check', action='store_true'); ap.add_argument('--link', action='store_true', help='link object files with lld-link instead of patching a copy of the game: link_exe.py'); ap.add_argument('--lld', help='lld-link, when it is not on the PATH'); ap.add_argument('--pdb', help='a PDB with the names of this version of the game; without it, those in clang/pdb_names.json are used'); ap.add_argument('--write-names', metavar='FILE', help='with --pdb: write the names this link took from it to FILE'); ap.add_argument('--source', default=str(ROOT / 'decomp')); ap.add_argument('--objects', help='a folder clang/build.py --out already wrote')
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('--image'); ap.add_argument('--check', action='store_true'); ap.add_argument('--link', action='store_true', help='link object files with lld-link instead of patching a copy of the game: link_exe.py'); ap.add_argument('--data-only', action='store_true', help="with --link: none of the game's code, only its data"); ap.add_argument('--lld', help='lld-link, when it is not on the PATH'); ap.add_argument('--pdb', help='a PDB with the names of this version of the game; without it, those in clang/pdb_names.json are used'); ap.add_argument('--write-names', metavar='FILE', help='with --pdb: write the names this link took from it to FILE'); ap.add_argument('--source', default=str(ROOT / 'decomp')); ap.add_argument('--objects', help='a folder clang/build.py --out already wrote')
     ap.add_argument('--out', default=str(ROOT / '.local/Fallout4_clang.exe')); ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4); ap.add_argument('--clang', help='clang-cl or clang, when it is not on the PATH'); ap.add_argument('--work', default=str(ROOT / '.local/clang'), help='where the object files are kept')
     ap.add_argument('--only', action='append', metavar='TEXT', help='switch over only functions whose source path or address contains this'); ap.add_argument('--skip', action='append', metavar='TEXT'); ap.add_argument('--keep', metavar='FILE', help="compare.json of compare_run.py: the functions it found different keep the game's code"); ap.add_argument('--half', default='', metavar='BITS', help='0 or 1: one half of the functions; 01: a quarter; and so on')
     a = ap.parse_args(); src = Path(a.source).resolve(); t0 = time.time(); say = lambda *x: print('%4d s ' % (time.time() - t0), *x, flush=True)
@@ -279,7 +287,7 @@ def main():
     elif (src / 'clang/pdb_names.json').is_file(): d = json.loads((src / 'clang/pdb_names.json').read_text()); pdb = {k: int(v, 16) for k, v in d['names'].items()}; threads = d['threads']
     state = W / 'state'
     while True:   # a runtime function that needs something this game does not have is left out, and with it whatever uses it
-        state.write_bytes(pickle.dumps(dict(tools=str(src / 'tools'), pdb=pdb, known=known, general=wide, code=set(size), own=own, imports=imports(image) if image else {}, any=not image)))
+        state.write_bytes(pickle.dumps(dict(tools=str(src / 'tools'), pdb=pdb, known=known, general=wide, code=set(size), own=own, imports=imports(image) if image else {}, any=not image, inside=[(image.base + va, image.base + va + vs) for _, vs, va, *_ in L.layout(image)[1]] if image else [])))
         run, gone = link_runtime(state, runtime, own)
         if not gone: break
         own -= gone
@@ -326,8 +334,8 @@ def main():
         here = {}; todo = []; defined = {}
         for x, (sec, value) in m.items():
             if x not in size: todo.append(sec); continue
-            if image and room[x] < 5: why[x] = 'no room for a jump'
-            elif image and any(x - image.base + k in fixed for k in range(-7, 5)): why[x] = 'the loader changes its first bytes'
+            if image and not a.data_only and room[x] < 5: why[x] = 'no room for a jump'
+            elif image and not a.data_only and any(x - image.base + k in fixed for k in range(-7, 5)): why[x] = 'the loader changes its first bytes'
             elif not pick(x, u, a): why[x] = 'not chosen'
             elif x in differ: why[x] = 'it behaved differently'
             elif image and any(t[0] == 't' and t[1] not in tls for _, _, t in secs[sec][3]): why[x] = 'a thread-local variable with an unknown offset'
@@ -348,7 +356,7 @@ def main():
         say(len(old), 'pieces of the game\'s code without a source are still in use'); (W / 'old_code.json').write_text(json.dumps({hex(x): v[:5] for x, v in sorted(old.items())}, indent=0))
     if a.check:
         report(W, say, size, new, why, tls); print('%.1f MB of code and constants.' % (at / 1e6)); return 0
-    if a.link: return link_all(a, W, say, image, src, fixed, new, size, places, parts, tls, why)
+    if a.link: return link_all(a, W, say, image, src, fixed, new, size, places, parts, tls, why, runtime_at)
     base = exe.start; exe.new = bytearray(at)
     for p, d in blob: exe.new[p:p + len(d)] = d
     stubs = {}; slots = imports(image)
@@ -386,9 +394,10 @@ def main():
     report(W, say, size, new, why, tls); print('written: %s. It holds the game\'s code: do not share it.' % out); return 0
 
 
-def link_all(a, W, say, image, src, fixed, new, size, places, parts, tls, why):
+def link_all(a, W, say, image, src, fixed, new, size, places, parts, tls, why, runtime_at):
     """The rest of the way with an ordinary linker: see link_exe.py."""
     tool = L.lld(a.lld); folder = W / 'link'; shutil.rmtree(folder, ignore_errors=True); folder.mkdir(); names = dict(new=set(new), imports=imports(image), base=image.base); calls, pointers, todo = set(), set(), []
+    if a.data_only: alone = Alone(image, new, names['imports'], runtime_at); names['alone'] = True; names['other'] = alone.replace({t[1] for secs, here in places for s in here for _, _, t in secs[s][3] if t[0] in 'fg'}, fixed); calls |= alone.calls
     for k, ((secs, here), (name, defined)) in enumerate(zip(places, parts)):
         if not here: continue
         for s in here:
@@ -399,12 +408,51 @@ def link_all(a, W, say, image, src, fixed, new, size, places, parts, tls, why):
     global NAMES; NAMES = names
     with ProcessPoolExecutor(min(a.jobs, 14), initializer=share, initargs=(names,)) as e: used = set().union(*e.map(write_source, todo, chunksize=50))
     used |= L.stubs(folder / 'stubs.obj', calls, pointers, names['imports']); say(len(todo), 'object files written')
-    L.game(image, fixed, new, size, used, folder / 'game.obj'); say('game.obj written: the data and the code that is not built from source')
+    L.game(image, fixed, new, size, used, folder / 'game.obj', alone if a.data_only else None); say('game.obj written: the data' + ('' if a.data_only else ' and the code that is not built from source'))
+    if a.data_only: L.steps(folder / 'steps.obj', alone.thunks, names['new']); say(len(alone.thunks), 'steps to the whole object and', len(calls), 'calls to imported functions written')
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
-    try: L.run(tool, image, [folder / 'game.obj', folder / 'stubs.obj', *(x[0] for x in todo)], out, min(a.jobs, 14))
+    try: L.run(tool, image, [folder / 'game.obj', folder / 'stubs.obj', *([folder / 'steps.obj'] if a.data_only else []), *(x[0] for x in todo)], out, min(a.jobs, 14), alone(alone.start) if a.data_only else None)
     except RuntimeError as e: raise Fail(str(e))
-    left = sum(size[x] for x in size if x not in new)
+    left = 0 if a.data_only else sum(size[x] for x in size if x not in new)
     report(W, say, size, new, why, tls); print('linked: %s. It holds the game\'s data and %.1f MB of its code: do not share it.' % (out, left / 1e6)); return 0
+
+
+class Alone:
+    """What takes the place of the game's code at an address, for --data-only."""
+    def __init__(self, image, new, slots, runtime):
+        self.image, self.new, self.runtime = image, new, runtime; self.slot = {v: k for k, v in slots.items()}; self.thunks = {}; self.calls = set(); d = image.data; pe = struct.unpack_from('<I', d, 60)[0]
+        self.start = struct.unpack_from('<I', d, pe + 40)[0] + image.base; self.code = [(image.base + va, image.base + va + max(vs, rs)) for _, vs, va, rs, _, fl in L.layout(image)[1] if fl & 0x20000000]
+
+    def __call__(self, x):
+        n = self.find(x)
+        if n is None: raise Fail('nothing takes the place of the code at %#x' % x)
+        return n
+
+    def find(self, x, depth=0):
+        if x in self.new: return 'f_%x' % x
+        if 'f4new$%x' % x in self.runtime: return 'r_f4new$%x' % x
+        b = self.image.read(x, 12)
+        if b[:2] == b'\xff\x25':   # a call to an imported function
+            n = self.slot.get(x + 6 + struct.unpack_from('<i', b, 2)[0])
+            if n is None: return None
+            self.calls.add(n); return 'j_' + n
+        if b[:1] == b'\xe9' and depth < 4: return self.find(x + 5 + struct.unpack_from('<i', b, 1)[0], depth + 1)
+        n = 4 if b[:3] == b'\x48\x83\xe9' else 7 if b[:3] == b'\x48\x81\xe9' else 0
+        if n and b[n] == 0xe9:   # a step from a base class back to the whole object
+            to = x + n + 5 + struct.unpack_from('<i', b, n + 1)[0]
+            if to in self.new: self.thunks[x] = (struct.unpack_from('<b' if n == 4 else '<i', b, 3)[0], to); return 't_%x' % x
+
+    def replace(self, targets, fixed):
+        """{address: name} for the code that the new files refer to; stops with a list where there is nothing."""
+        inside = lambda x: any(lo <= x < hi for lo, hi in self.code); out, lost = {}, set()
+        for x in {x for x in targets if inside(x) and x not in self.new}:
+            n = self.find(x); out[x] = n
+            if n is None: lost.add(x)
+        for r in fixed:
+            v = struct.unpack('<Q', self.image.read(self.image.base + r, 8))[0]
+            if inside(v) and not inside(self.image.base + r) and self.find(v) is None: lost.add(v)
+        if lost: raise Fail('nothing takes the place of the code at: ' + ' '.join('%#x' % x for x in sorted(lost)))
+        return out
 
 
 def share(names): global NAMES; NAMES = names

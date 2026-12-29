@@ -24,7 +24,7 @@ def kind(text):
     t = re.sub(r'^(?:(?:public|private|protected): |static |virtual |\[thunk\]: )*', '', text.split('__cdecl')[0]).strip()
     if t.endswith(('*', '&')): return '8'
     if not t: return '0' if '~' in text or 'dtor' in text else '8'   # a constructor returns the object
-    return {'bool': '1', 'char': '1', 'signed char': '1', 'unsigned char': '1', 'short': '2', 'unsigned short': '2', 'int': '4', 'unsigned int': '4', 'long': '4', 'unsigned long': '4', '__int64': '8', 'unsigned __int64': '8', 'float': 'f'}.get(t, '4' if t.startswith('enum') else '0')
+    return {'bool': 'b', 'char': '1', 'signed char': '1', 'unsigned char': '1', 'short': '2', 'unsigned short': '2', 'int': '4', 'unsigned int': '4', 'long': '4', 'unsigned long': '4', '__int64': '8', 'unsigned __int64': '8', 'float': 'f'}.get(t, '4' if t.startswith('enum') else '0')
 
 
 def main():
