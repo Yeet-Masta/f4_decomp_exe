@@ -121,6 +121,7 @@ def source(path, new, pieces, entries, tls, names):
             elif what == 'r': to = o.extern('r_' + x)
             elif what == 'i': to = o.extern('g_%x' % names['imports'][x]); used.add(names['imports'][x])
             elif what == 'j': to = o.extern('j_' + x)
+            elif what == 'q': to = o.extern('p_' + x)
             else: to = o.extern('p_%x' % x)
             r.append((off, kind, to))
         body.append((s, bytes(b), min(align, 64), flags, r))
@@ -137,7 +138,9 @@ def stubs(path, calls, pointers, imports):
     """Calls to imported functions that the source does not know as imported, and pointers to functions that it takes for imported."""
     o = Coff(); used = set()
     for x in sorted(calls): i = o.extern('g_%x' % imports[x]); used.add(imports[x]); o.section('.f4code', b'\xff\x25' + bytes(4), CODE | READ | RUN, 16, [(2, REL32, i)]); o.define('j_' + x, len(o.sections), 0)
-    for x in sorted(pointers): i = o.extern('g_%x' % x); used.add(x); o.section('.f4data', bytes(8), DATA | READ, 8, [(0, ADDR64, i)]); o.define('p_%x' % x, len(o.sections), 0)
+    for x in sorted(pointers, key=str):   # a place in the game, or the name of a function in the runtime file
+        own = isinstance(x, str); i = o.extern('r_' + x if own else 'g_%x' % x); o.section('.f4data', bytes(8), DATA | READ, 8, [(0, ADDR64, i)]); o.define('p_' + x if own else 'p_%x' % x, len(o.sections), 0)
+        if not own: used.add(x)
     o.write(path); return used
 
 

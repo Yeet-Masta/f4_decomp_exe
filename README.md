@@ -108,7 +108,7 @@ calls where it can't. `.local/clang/clang.json` lists every function that keeps 
 `--pdb FILE` takes the names in a PDB for this version of the game, if you have one, and links a few hundred functions more. `--check` instead of `--image`
 links everything without a copy of the game and counts.
 
-**Look for functions that behave differently** (Linux only):
+**Look for functions that behave differently** (Linux, or Windows with WSL):
 
     python3 tools/compare_run.py --image /path/to/your/Fallout4.exe --new .local/Fallout4_clang.exe
     cp .local/clang/compare.json different.json

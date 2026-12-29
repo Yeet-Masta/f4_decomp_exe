@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
@@ -63,6 +64,7 @@ static u64 value(int kind) {
 static char flags[16];   // '1': an argument that is 0 or 1
 static void child(int new_code, const char *old_file, u64 old_size, u64 function, u64 number, u64 moved, const char *alone) {
     if (new_code == 2) { unsigned char keep[16]; memcpy(keep, (void *)moved, 16); map(alone, BASE, old_size); memcpy((void *)moved, keep, 16); function = moved; old_file = 0; }   // everything but this one function is the game's
+    struct rlimit cpu = {2, 3}; setrlimit(RLIMIT_CPU, &cpu);   // for when the timer below is lost
     prctl(PR_SET_PDEATHSIG, SIGKILL); if (!new_code) map(old_file, BASE, old_size);
     static char alt[65536]; stack_t st = {.ss_sp = alt, .ss_size = sizeof alt}; sigaltstack(&st, 0); struct sigaction sa = {.sa_sigaction = on_signal, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER}; int list[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGALRM}; for (int i = 0; i < 6; ++i) sigaction(list[i], &sa, 0);
     syscall(SYS_arch_prctl, 0x1001, TEB); void **places = (void **)PLACE;
